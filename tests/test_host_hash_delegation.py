@@ -70,3 +70,10 @@ async def test_explicit_salt_opt_out_retains_fallback():
     )
     with pytest.raises(adapter.UnsupportedFingerprintRequest, match="cache_salt"):
         await fp.fingerprint("/v1/completions", {"prompt": [1, 2], "cache_salt": "A"})
+
+
+@pytest.mark.parametrize("seed", ["random", "", "-1", "4294967296", "1.0"])
+def test_reject_unfixed_host_seed_before_import(monkeypatch, seed):
+    monkeypatch.setenv("PYTHONHASHSEED", seed)
+    with pytest.raises(RuntimeError, match="PYTHONHASHSEED"):
+        adapter.VllmHustTextFingerprinter(adapter.VllmHustFingerprintConfig("fake", 2))

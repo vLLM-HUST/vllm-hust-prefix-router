@@ -37,12 +37,18 @@ class VllmHustFingerprintConfig:
     tokenizer_revision: str | None = None
     trust_remote_code: bool = False
     allow_cache_salt: bool = True
+    served_model_name: str | None = None
 
     def __post_init__(self) -> None:
         if not self.tokenizer:
             raise ValueError("tokenizer must be non-empty")
         if self.hash_block_size <= 0:
             raise ValueError("hash_block_size must be positive")
+        if self.served_model_name is not None and (
+            not isinstance(self.served_model_name, str)
+            or not self.served_model_name.strip()
+        ):
+            raise ValueError("served_model_name must be a non-empty string")
         SpecifierSet(self.host_version_range)
         if not isinstance(self.allow_cache_salt, bool):
             raise ValueError("allow_cache_salt must be a boolean")
@@ -67,7 +73,13 @@ class VllmHustTextFingerprinter:
             self._hash_tokens = _hash_tokens
             return
 
-        if not os.getenv("PYTHONHASHSEED"):
+        seed = os.getenv("PYTHONHASHSEED", "")
+        if not (
+            seed.isascii()
+            and seed.isdecimal()
+            and len(seed) <= 10
+            and int(seed) <= 4294967295
+        ):
             raise RuntimeError(
                 "PYTHONHASHSEED must be fixed and identical on Router and workers"
             )
@@ -148,6 +160,12 @@ class VllmHustTextFingerprinter:
         )
 
     def _reject_unsupported(self, payload: dict[str, object]) -> None:
+        # OpenAI clients can select a LoRA adapter through the model field
+        # without providing an explicit lora_request. Never infer the served
+        # alias from the tokenizer path.
+        expected = self.config.served_model_name
+        if expected is not None and payload.get("model") != expected:
+            raise UnsupportedFingerprintRequest("unverified served model identity")
         salt = payload.get("cache_salt")
         if salt is not None and (
             not self.config.allow_cache_salt
