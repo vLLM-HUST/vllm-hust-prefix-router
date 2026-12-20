@@ -157,3 +157,14 @@ The Manager provider is active, but the user still owns the external service:
 health checks pass. Optional `observe_request_timings` defaults to false and does
 not control admission. Protect `/metrics` on a private interface or at the
 deployment edge: its bounded diagnostic receipts are not a durable audit log.
+
+### Text cache identity
+
+For pools that also accept adapter aliases, set `fingerprint.served_model_name`
+to the exact base model name used by clients. Requests with another name or
+no name then use the existing fallback path. This optional guard applies to
+both chat and completions. Omitting it preserves the single-model behavior.
+The tokenizer path alone cannot establish a serving alias. Ensure all pool
+members use the same base identity and a fixed numeric PYTHONHASHSEED.
+Explicit LoRA and multimodal inputs still bypass text fingerprinting.
+The host continues to encode cache salt and produce event-compatible keys.

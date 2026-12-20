@@ -156,3 +156,47 @@ async def test_unknown_runtime_hash_controls_fall_back():
                 "vllm_xargs": {"runtime": "unknown"},
             },
         )
+
+
+@pytest.mark.parametrize("model", [False, "", "  ", 1])
+def test_invalid_served_model(model):
+    with pytest.raises(ValueError, match="served_model_name"):
+        VllmHustFingerprintConfig("fake", 2, served_model_name=model)
+
+
+@pytest.mark.asyncio
+async def test_alias_and_salt_isolation_before_prefix_selection():
+    from vllm_hust_prefix_router.core.prefix_index import GlobalPrefixIndex
+    from vllm_hust_prefix_router.protocols.cache_events import BlockStored
+
+    calls = []
+
+    def host_keys(tokens, salt):
+        calls.append((tokens, salt))
+        return (salt.encode(),)
+
+    fp = VllmHustTextFingerprinter(
+        VllmHustFingerprintConfig("tokenizer", 2, served_model_name="base"),
+        _tokenizer=FakeTokenizer(),
+        _hash_tokens=lambda _tokens: (b"plain",),
+        _hash_salted_tokens=host_keys,
+    )
+    index = GlobalPrefixIndex()
+    for name in ("A", "B"):
+        index.register_node(name, hash_block_size=2)
+        index.apply_events(name, [BlockStored((name.encode(),), block_size=2)])
+    path = "/v1/completions"
+    payload = {"prompt": [1, 2, 3], "model": "base", "cache_salt": "A"}
+    for name in ("A", "B"):
+        (prompt,) = await fp.fingerprint(path, dict(payload, cache_salt=name))
+        decision = index.choose_node(prompt.block_hashes, prompt.num_tokens)
+        assert (decision.node_id, decision.matched_tokens) == (name, 2)
+    for change in (
+        {"model": "adapter"},
+        {"model": None},
+        {"lora_request": "x"},
+        {"multi_modal_data": {"image": "other"}},
+    ):
+        with pytest.raises(UnsupportedFingerprintRequest):
+            await fp.fingerprint(path, payload | change)
+    assert len(calls) == 2
